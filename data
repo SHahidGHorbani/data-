@@ -1,0 +1,122 @@
+
+import argparse
+import json
+import os
+import hashlib
+import ast
+import re
+from tqdm import tqdm
+import pandas as pd
+
+
+def load_input(path):
+    ext = os.path.splitext(path)[1].lower()
+    if ext in [".jsonl", ".ndjson"]:
+        with open(path, "r", encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+    elif ext == ".json":
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            for k in ("train", "validation", "test"):
+                if k in data and isinstance(data[k], list):
+                    return data[k]
+        return data if isinstance(data, list) else []
+    elif ext == ".csv":
+        df = pd.read_csv(path)
+        return df.to_dict(orient="records")
+    else:
+        raise ValueError("Unsupported file type: " + ext)
+
+
+def normalize_text(s):
+
+    if s is None:
+        return ""
+    if not isinstance(s, str):
+        s = str(s)
+    s = re.sub(r'\s+', ' ', s.strip())
+    s = s.replace('“', '"').replace('”', '"').replace("’", "'")
+    s = re.sub(r'[`#]+', '', s)
+    return s
+
+
+def clean_code(code):
+
+    code = normalize_text(code)
+    code = re.sub(r'(?i)^(example|solution|answer)[:\-]*', '', code).strip()
+    return code
+
+
+def check_python_syntax(code):
+    try:
+        ast.parse(code)
+        return True
+    except Exception:
+        return False
+
+
+def hash_pair(q, a):
+    h = hashlib.sha256()
+    h.update((q + "\n:::\n" + a).encode("utf-8"))
+    return h.hexdigest()
+
+
+def preprocess_dataset(rows):
+    cleaned = []
+    seen = set()
+
+    for r in tqdm(rows, desc="Preprocessing"):
+        q = normalize_text(r.get("question", ""))
+        a = clean_code(r.get("answer", ""))
+        diff = r.get("difficulty", None)  
+        if not q or not a:
+            continue
+
+        if len(a.split()) < 3:
+            continue
+
+
+        h = hash_pair(q, a)
+        if h in seen:
+            continue
+        seen.add(h)
+
+
+        if not check_python_syntax(a):
+            continue
+
+
+        cleaned.append({
+            "question": q,
+            "answer": a,
+            "difficulty": diff
+        })
+
+    return cleaned
+
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--input", required=True)
+    parser.add_argument("--output", default="cleaned_preprocessed.jsonl")
+    args = parser.parse_args()
+
+    print(f" {args.input}")
+    data = load_input(args.input)
+
+    print(f" {len(data)}")
+    cleaned = preprocess_dataset(data)
+    print(f" {len(cleaned)}")
+
+    
+    with open(args.output, "w", encoding="utf-8") as f:
+        for r in cleaned:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    print(f" {args.output}")
+
+
+if __name__ == "__main__":
+    main()
